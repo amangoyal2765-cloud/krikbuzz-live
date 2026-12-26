@@ -1,36 +1,26 @@
-const nodemailer = require("nodemailer");
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT),
-  secure: process.env.SMTP_SECURE === "true",
-  auth: {
-    user: process.env.SMTP_EMAIL,
-    pass: process.env.SMTP_PASSWORD,
-  },
-});
+const { Resend } = require("resend");
+
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 const sendEmail = async (to, subject, text) => {
   try {
-    // Verify SMTP connection
-    await transporter.verify();
-    console.log("SMTP connection verified");
-
-    // Send email
-    const info = await transporter.sendMail({
-      from: `"Krikbuzz Live" <${process.env.SMTP_EMAIL}>`,
-      to,
+    const { data, error } = await resend.emails.send({
+      from: "Krikbuzz Live <onboarding@resend.dev>",
+      to: [to],
       subject,
       text,
     });
 
-    console.log("Email accepted:", info.accepted);
-    console.log("Email rejected:", info.rejected);
-    console.log("Message ID:", info.messageId);
+    if (error) {
+      console.error("Resend Error:", error);
+      throw new Error(error.message);
+    }
 
-    return info;
+    console.log("Email sent:", data.id);
+    return data;
   } catch (error) {
-    console.error("SMTP Error:", error);
+    console.error("Email Error:", error.message);
     throw error;
   }
 };

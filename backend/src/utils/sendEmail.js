@@ -1,26 +1,33 @@
-
-const { Resend } = require("resend");
-
-const resend = new Resend(process.env.RESEND_API_KEY);
-
 const sendEmail = async (to, subject, text) => {
   try {
-    const { data, error } = await resend.emails.send({
-      from: "Krikbuzz Live <onboarding@resend.dev>",
-      to: [to],
-      subject,
-      text,
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "accept": "application/json",
+        "api-key": process.env.BREVO_API_KEY,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        sender: {
+          name: "Krikbuzz Live",
+          email: process.env.SMTP_EMAIL,
+        },
+        to: [{ email: to }],
+        subject,
+        textContent: text,
+      }),
     });
 
-    if (error) {
-      console.error("Resend Error:", error);
-      throw new Error(error.message);
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.message || "Brevo email sending failed");
     }
 
-    console.log("Email sent:", data.id);
+    console.log("Email sent through Brevo:", data.messageId);
     return data;
   } catch (error) {
-    console.error("Email Error:", error.message);
+    console.error("Brevo API Error:", error.message);
     throw error;
   }
 };

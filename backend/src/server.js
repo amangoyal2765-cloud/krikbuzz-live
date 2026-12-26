@@ -13,12 +13,17 @@ const { startMatchSimulator } = require("./services/matchSimulator");
 
 const PORT = process.env.PORT || 8000;
 
+const DEMO_MATCH_NAME = "Krikbuzz Live Demo";
+
 const server = http.createServer(app);
 
 const wss = new WebSocketServer({
   server,
   path: "/ws",
 });
+
+// Prevent duplicate demo creation within this server process.
+let demoCreationPromise = null;
 
 const sendEvent = (client, event) => {
   if (client.readyState === WebSocket.OPEN) {
@@ -65,6 +70,70 @@ const broadcastChat = (message) => {
 
 app.locals.broadcast = broadcast;
 app.locals.broadcastChat = broadcastChat;
+
+// Create a demo match only when no live demo exists.
+const ensureDemoMatch = async () => {
+  if (demoCreationPromise) {
+    return demoCreationPromise;
+  }
+
+  demoCreationPromise = (async () => {
+    const existingDemo = await Match.findOne({
+      matchName: DEMO_MATCH_NAME,
+      status: "live",
+    }).sort({ createdAt: -1 });
+
+    if (existingDemo) {
+      console.log(
+        "Live demo match already exists:",
+        existingDemo._id.toString()
+      );
+
+      startMatchSimulator(
+        existingDemo._id.toString(),
+        broadcast,
+        ensureDemoMatch
+      );
+
+      return existingDemo;
+    }
+
+    const match = await Match.create({
+      matchName: DEMO_MATCH_NAME,
+      teamA: "India",
+      teamB: "Australia",
+      status: "live",
+      innings: 1,
+      battingTeam: "India",
+      bowlingTeam: "Australia",
+      runs: 0,
+      wickets: 0,
+      legalBalls: 0,
+      currentSequence: 0,
+      firstInningsRuns: 0,
+      target: 0,
+    });
+
+    console.log(
+      "New automatic demo match created:",
+      match._id.toString()
+    );
+
+    startMatchSimulator(
+      match._id.toString(),
+      broadcast,
+      ensureDemoMatch
+    );
+
+    return match;
+  })();
+
+  try {
+    return await demoCreationPromise;
+  } finally {
+    demoCreationPromise = null;
+  }
+};
 
 // WebSocket connection and sequence-based replay.
 wss.on("connection", async (ws, req) => {
@@ -181,27 +250,52 @@ const startServer = async () => {
       console.log(`Krikbuzz backend running on port ${PORT}`);
       console.log(`WebSocket server running at ws://localhost:${PORT}/ws`);
 
-      // Resume all live matches after backend startup.
       try {
+        // Find all currently live matches.
         const liveMatches = await Match.find({
           status: "live",
-        }).select("_id");
+        }).select("_id matchName");
 
-        if (liveMatches.length === 0) {
-          console.log("No live matches to resume.");
-          return;
-        }
+        let liveDemoFound = false;
 
         console.log(
-          `Found ${liveMatches.length} live match(es). Resuming simulators...`
+          `Found ${liveMatches.length} live match(es).`
         );
 
+        // Resume existing matches.
         for (const match of liveMatches) {
-          startMatchSimulator(match._id.toString(), broadcast);
+          const matchId = match._id.toString();
+
+          if (match.matchName === DEMO_MATCH_NAME) {
+            if (!liveDemoFound) {
+              liveDemoFound = true;
+
+              console.log("Resuming existing demo match:", matchId);
+
+              startMatchSimulator(
+                matchId,
+                broadcast,
+                ensureDemoMatch
+              );
+            } else {
+              console.warn(
+                "Another live demo match exists:",
+                matchId
+              );
+            }
+          } else {
+            startMatchSimulator(matchId, broadcast);
+          }
+        }
+
+        // Create a demo if none was found.
+        if (!liveDemoFound) {
+          console.log("No live demo found. Creating one...");
+          await ensureDemoMatch();
         }
       } catch (error) {
         console.error(
-          "Could not resume live match simulators:",
+          "Match startup initialization failed:",
           error.message
         );
       }

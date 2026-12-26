@@ -1,16 +1,22 @@
+
 require("dotenv").config();
+
 const mongoose = require("mongoose");
 const Groq = require("groq-sdk");
 
 const Match = require("../models/Match");
 const Ball = require("../models/Ball");
 
-// Initialize Groq client
 const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY,
-  maxRetries: 1,
-  timeout: 30000,
+  maxRetries: 0,
+  timeout: 15000,
 });
+
+// Cache identical questions for two minutes per match.
+const answerCache = new Map();
+const CACHE_DURATION = 30 * 1000;
+const MAX_CACHE_SIZE = 200;
 
 // Get all matches
 const getMatches = async (req, res) => {
@@ -84,13 +90,12 @@ const getMatchBalls = async (req, res) => {
   }
 };
 
-// Ask questions using Groq LLM and actual match data
+// Ask questions using Groq and actual match data.
 const askMatch = async (req, res) => {
   try {
     const { id } = req.params;
     const { question } = req.body;
 
-    // Validate match ID
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -98,7 +103,6 @@ const askMatch = async (req, res) => {
       });
     }
 
-    // Validate question
     if (
       typeof question !== "string" ||
       !question.trim() ||
@@ -110,7 +114,6 @@ const askMatch = async (req, res) => {
       });
     }
 
-    // Check API configuration
     if (!process.env.GROQ_API_KEY) {
       return res.status(503).json({
         success: false,
@@ -118,7 +121,28 @@ const askMatch = async (req, res) => {
       });
     }
 
-    // Retrieve match
+    const normalizedQuestion = question.trim().toLowerCase();
+    const cacheKey = `${id}:${normalizedQuestion}`;
+    const now = Date.now();
+
+    // Reuse a recent answer to avoid another Groq request.
+    const cached = answerCache.get(cacheKey);
+
+    if (cached && now < cached.expiresAt) {
+      console.log("Ask Match: Returning cached answer.");
+
+      return res.status(200).json({
+        success: true,
+        answer: cached.answer,
+        source: "Cached Groq response with MongoDB match context",
+        model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+      });
+    }
+
+    if (cached) {
+      answerCache.delete(cacheKey);
+    }
+
     const match = await Match.findById(id).lean();
 
     if (!match) {
@@ -128,16 +152,14 @@ const askMatch = async (req, res) => {
       });
     }
 
-    // Retrieve the latest 36 deliveries
+    // Retrieve only the latest 12 deliveries.
     const balls = await Ball.find({ match: id })
       .sort({ seq: -1 })
-      .limit(36)
+      .limit(12)
       .lean();
 
-    // Restore chronological order
     balls.reverse();
 
-    // Prepare match context
     const matchContext = {
       matchName: match.matchName,
       teamA: match.teamA,
@@ -146,67 +168,52 @@ const askMatch = async (req, res) => {
       innings: match.innings,
       battingTeam: match.battingTeam,
       bowlingTeam: match.bowlingTeam,
-      currentRuns: match.runs,
-      currentWickets: match.wickets,
-      legalBalls: match.legalBalls,
+      runs: match.runs,
+      wickets: match.wickets,
       overs: `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`,
       target: match.target,
       firstInningsRuns: match.firstInningsRuns,
       result: match.result,
-      currentSequence: match.currentSequence,
     };
 
-    // Prepare recent ball-by-ball context
     const recentBalls = balls.map((ball) => ({
       sequence: ball.seq,
       innings: ball.innings,
-      over: ball.over,
-      ball: ball.ballInOver,
-      batsman: ball.batsman,
-      bowler: ball.bowler,
+      over: `${ball.over}.${ball.ballInOver}`,
       runs: ball.runs,
-      extras: ball.extras,
       wicket: ball.isWicket,
-      wicketType: ball.wicketType,
-      commentary: ball.commentary,
+      commentary: (ball.commentary || "").slice(0, 120),
     }));
 
     const systemPrompt = `
 You are Krikbuzz Live, an intelligent cricket match assistant.
 
-Answer the user's cricket questions naturally and accurately.
+Answer accurately using only the supplied match data.
 
-IMPORTANT RULES:
+Rules:
+- Never invent scores, players, statistics, events or results.
+- If information is unavailable, say so clearly.
+- Distinguish confirmed facts from predictions.
+- Use the stored result only when the match is completed.
+- Do not claim a completed match is live.
+- Use recent deliveries for questions about recent events.
+- Keep answers concise.
+- Predictions must be identified as estimates.
 
-1. Use only the supplied match context and ball records.
-2. Never invent scores, wickets, players, statistics, events or results.
-3. If the requested information is not available, clearly say that the available match data does not contain it.
-4. Clearly distinguish confirmed facts from your own cricket analysis.
-5. For questions about the winner, use the stored match result only if the match is completed.
-6. Do not claim a match is live if its status is completed.
-7. Use recent ball records when answering questions about recent deliveries.
-8. Do not assume the recent ball list contains the entire innings.
-9. Keep answers concise and easy to understand.
-10. If asked for a prediction, explain that it is an estimate, not a confirmed result.
-
-You are answering about this specific match, not general cricket unless asked.
+Answer about this specific match.
 `;
 
     const userPrompt = `
 MATCH DATA:
+${JSON.stringify(matchContext)}
 
-${JSON.stringify(matchContext, null, 2)}
-
-RECENT BALL-BY-BALL DATA:
-
-${JSON.stringify(recentBalls, null, 2)}
+RECENT DELIVERIES:
+${JSON.stringify(recentBalls)}
 
 USER QUESTION:
-
 ${question.trim()}
 `;
 
-    // Call Groq LLM
     const completion = await groq.chat.completions.create({
       model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
       messages: [
@@ -220,7 +227,7 @@ ${question.trim()}
         },
       ],
       temperature: 0.2,
-      max_completion_tokens: 600,
+      max_completion_tokens: 300,
     });
 
     const answer =
@@ -229,6 +236,19 @@ ${question.trim()}
     if (!answer) {
       throw new Error("Groq returned an empty response");
     }
+
+    // Remove oldest cache entry if the cache is full.
+    if (answerCache.size >= MAX_CACHE_SIZE) {
+      const oldestKey = answerCache.keys().next().value;
+      answerCache.delete(oldestKey);
+    }
+
+    answerCache.set(cacheKey, {
+      answer,
+      expiresAt: now + CACHE_DURATION,
+    });
+
+    console.log("Ask Match: New Groq response generated.");
 
     return res.status(200).json({
       success: true,
@@ -244,6 +264,13 @@ ${question.trim()}
       error.message
     );
 
+    if (error.status === 429 || error.code === "rate_limit_exceeded") {
+      return res.status(429).json({
+        success: false,
+        message: "AI request limit reached. Please try again later.",
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: "Unable to generate an answer right now. Please try again.",
@@ -252,7 +279,6 @@ ${question.trim()}
 };
 
 // Create demo match (admin only)
-
 const createDemoMatch = async (req, res) => {
   try {
     const match = await Match.create({
@@ -271,7 +297,6 @@ const createDemoMatch = async (req, res) => {
       target: 0,
     });
 
-    // Start the simulator for the new match.
     const { startMatchSimulator } = require("../services/matchSimulator");
 
     startMatchSimulator(match._id, req.app.locals.broadcast);
@@ -290,7 +315,6 @@ const createDemoMatch = async (req, res) => {
     });
   }
 };
-
 
 module.exports = {
   getMatches,

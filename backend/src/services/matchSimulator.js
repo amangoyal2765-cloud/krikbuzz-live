@@ -264,7 +264,12 @@ const stopSimulator = (matchId) => {
   }
 };
 
-const startMatchSimulator = (matchId, broadcast) => {
+// Optional callback runs when this match is completed.
+const startMatchSimulator = (
+  matchId,
+  broadcast,
+  onMatchCompleted = null
+) => {
   if (activeSimulators.has(matchId)) {
     console.log("Simulator already running for:", matchId);
     return;
@@ -470,6 +475,18 @@ const startMatchSimulator = (matchId, broadcast) => {
 
             stopSimulator(matchId);
             console.log("Match completed:", result);
+
+            // Start the next demo only after successful completion.
+            if (typeof onMatchCompleted === "function") {
+              Promise.resolve()
+                .then(() => onMatchCompleted(completedMatch))
+                .catch((error) => {
+                  console.error(
+                    "Could not start the next demo match:",
+                    error.message
+                  );
+                });
+            }
           }
         }
       }

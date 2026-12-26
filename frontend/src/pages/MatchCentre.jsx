@@ -1,8 +1,16 @@
 
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, Link } from "react-router-dom";
 import axios from "axios";
+import {
+  Activity,
+  ArrowLeft,
+  Radio,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
 
+import Navbar from "../components/Navbar";
 import Scoreboard from "../components/Scoreboard";
 import BallFeed from "../components/BallFeed";
 import Prediction from "../components/Prediction";
@@ -55,7 +63,6 @@ function MatchCentre() {
         try {
           const data = JSON.parse(event.data);
 
-          // Handle missed deliveries after reconnecting.
           if (data.type === "replay") {
             setDeliveries((previous) => {
               const existingSequences = new Set(
@@ -81,7 +88,6 @@ function MatchCentre() {
             return;
           }
 
-          // Handle AI-generated commentary updates.
           if (data.type === "commentary_update") {
             setDeliveries((previous) =>
               previous.map((ball) =>
@@ -94,7 +100,6 @@ function MatchCentre() {
             return;
           }
 
-          // Handle new deliveries.
           if (data.type === "ball") {
             if (data.seq <= lastSequence.current) return;
 
@@ -129,7 +134,6 @@ function MatchCentre() {
             });
           }
 
-          // Handle innings transition.
           if (data.type === "innings") {
             setMatch((previous) => {
               if (!previous) return previous;
@@ -151,7 +155,6 @@ function MatchCentre() {
             });
           }
 
-          // Handle prediction settlement.
           if (data.type === "prediction_settled") {
             window.dispatchEvent(
               new CustomEvent("predictionSettled", {
@@ -163,7 +166,6 @@ function MatchCentre() {
             );
           }
 
-          // Handle match completion.
           if (data.type === "match_completed") {
             setMatch((previous) => {
               if (!previous) return previous;
@@ -176,7 +178,6 @@ function MatchCentre() {
             });
           }
 
-          // Handle incoming chat messages.
           if (data.type === "chat") {
             setChatMessages((previous) => {
               const exists = previous.some(
@@ -189,7 +190,6 @@ function MatchCentre() {
             });
           }
 
-          // Handle chat history.
           if (data.type === "chat_history") {
             setChatMessages((previous) => {
               const existingIds = new Set(
@@ -214,11 +214,7 @@ function MatchCentre() {
       socket.onclose = () => {
         if (!cancelled) {
           setConnectionStatus("Reconnecting...");
-
-          reconnectTimer = setTimeout(
-            connectWebSocket,
-            2000
-          );
+          reconnectTimer = setTimeout(connectWebSocket, 2000);
         }
       };
 
@@ -281,56 +277,178 @@ function MatchCentre() {
     };
   }, [MATCH_ID]);
 
+  const isConnected = connectionStatus === "Connected";
+  const isCompleted = match?.status === "completed";
+
   return (
-    <div className="min-h-screen bg-slate-950 p-6 text-white">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-3xl font-bold">
-          Live Match Centre
-        </h1>
+    <div className="min-h-screen bg-[#080d18] text-white">
+      <Navbar />
 
-        <span
-          className={`rounded-full px-4 py-2 text-sm font-semibold ${
-            connectionStatus === "Connected"
-              ? "bg-green-500/10 text-green-400"
-              : "bg-yellow-500/10 text-yellow-400"
-          }`}
-        >
-          {connectionStatus}
-        </span>
-      </div>
+      <main className="mx-auto max-w-[1440px] px-5 py-7 md:px-8 md:py-10">
 
-      {match ? (
-        <>
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Scoreboard match={match} />
-            <BallFeed deliveries={deliveries} />
+        {/* PAGE HEADER */}
+        <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <Link
+              to="/dashboard"
+              className="mb-4 inline-flex items-center gap-2 text-xs font-semibold text-slate-500 transition hover:text-green-400"
+            >
+              <ArrowLeft size={15} />
+              Back to Dashboard
+            </Link>
+
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-green-400/20 bg-green-400/10 text-green-400">
+                <Activity size={21} />
+              </div>
+
+              <div>
+                <h1 className="display-font text-2xl font-black tracking-tight md:text-3xl">
+                  MATCH CENTRE
+                </h1>
+                <p className="mt-1 text-[10px] font-bold tracking-[0.2em] text-slate-500">
+                  KRIKBUZZ LIVE BROADCAST
+                </p>
+              </div>
+            </div>
           </div>
 
-          <div className="mt-6">
-            <Prediction match={match} />
+          <div
+            className={`flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-bold ${
+              isConnected
+                ? "border-green-400/20 bg-green-400/[0.08] text-green-400"
+                : "border-amber-400/20 bg-amber-400/[0.08] text-amber-400"
+            }`}
+          >
+            {isConnected ? <Wifi size={15} /> : <WifiOff size={15} />}
+            {connectionStatus}
           </div>
+        </div>
 
-          <div className="mt-6">
-            <Leaderboard />
+        {!match ? (
+          <div className="rounded-2xl border border-white/[0.07] bg-[#101827] px-6 py-16 text-center">
+            {connectionStatus === "Match not found" ||
+            connectionStatus === "Invalid match ID" ? (
+              <>
+                <p className="text-lg font-bold text-white">
+                  Match unavailable
+                </p>
+                <p className="mt-2 text-sm text-slate-500">
+                  {connectionStatus === "Invalid match ID"
+                    ? "The match URL is invalid."
+                    : "This match could not be found."}
+                </p>
+                <Link
+                  to="/dashboard"
+                  className="mt-6 inline-flex items-center gap-2 rounded-lg bg-green-400 px-5 py-3 text-sm font-bold text-black"
+                >
+                  Return to Dashboard
+                  <ArrowLeft size={16} />
+                </Link>
+              </>
+            ) : (
+              <>
+                <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-2 border-green-400/20 border-t-green-400" />
+                <p className="text-sm text-slate-400">
+                  Loading match data...
+                </p>
+              </>
+            )}
           </div>
+        ) : (
+          <>
+            {/* MATCH STATUS STRIP */}
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#101827] px-5 py-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
+                <Radio size={15} className="text-green-400" />
+                {match.matchName}
+              </div>
 
-          <div className="mt-6 grid gap-6 lg:grid-cols-2">
-            <Chat
-              matchId={MATCH_ID}
-              messages={chatMessages}
-              setMessages={setChatMessages}
-            />
+              <div
+                className={`rounded-full px-3 py-1 text-[10px] font-extrabold tracking-widest ${
+                  isCompleted
+                    ? "bg-slate-500/10 text-slate-400"
+                    : "bg-green-400/10 text-green-400"
+                }`}
+              >
+                {isCompleted ? "COMPLETED" : "LIVE MATCH"}
+              </div>
+            </div>
 
-            <AskMatch />
-          </div>
-        </>
-      ) : (
-        <p className="text-slate-400">
-          {connectionStatus === "Match not found"
-            ? "Match not found."
-            : "Loading match data..."}
-        </p>
-      )}
+            {/* SCOREBOARD + BALL FEED */}
+            <section className="grid min-w-0 gap-5 xl:grid-cols-[1.5fr_1fr]">
+              <div className="min-w-0 overflow-hidden rounded-2xl border border-white/[0.07] bg-[#101827] p-1">
+                <Scoreboard match={match} />
+              </div>
+
+              <div className="min-w-0 overflow-hidden rounded-2xl border border-white/[0.07] bg-[#101827] p-1">
+                <BallFeed deliveries={deliveries} />
+              </div>
+            </section>
+
+            {/* PREDICTIONS */}
+            <section className="mt-6 overflow-hidden rounded-2xl border border-white/[0.07] bg-[#101827] p-1">
+              <div className="border-b border-white/[0.06] px-5 py-4">
+                <p className="text-[10px] font-extrabold tracking-[0.2em] text-green-400">
+                  FAN ENGAGEMENT
+                </p>
+                <h2 className="mt-1 text-lg font-bold">
+                  Match Predictions
+                </h2>
+              </div>
+              <Prediction match={match} />
+            </section>
+
+            {/* LEADERBOARD */}
+            <section className="mt-6 overflow-hidden rounded-2xl border border-white/[0.07] bg-[#101827] p-1">
+              <div className="border-b border-white/[0.06] px-5 py-4">
+                <p className="text-[10px] font-extrabold tracking-[0.2em] text-amber-400">
+                  COMPETITION
+                </p>
+                <h2 className="mt-1 text-lg font-bold">
+                  Fan Leaderboard
+                </h2>
+              </div>
+              <Leaderboard />
+            </section>
+
+            {/* CHAT + ASK MATCH */}
+            <section className="mt-6 grid min-w-0 gap-5 xl:grid-cols-2">
+              <div className="min-w-0 overflow-hidden rounded-2xl border border-white/[0.07] bg-[#101827] p-1">
+                <div className="border-b border-white/[0.06] px-5 py-4">
+                  <p className="text-[10px] font-extrabold tracking-[0.2em] text-blue-400">
+                    COMMUNITY
+                  </p>
+                  <h2 className="mt-1 text-lg font-bold">
+                    Fan Chat
+                  </h2>
+                </div>
+                <Chat
+                  matchId={MATCH_ID}
+                  messages={chatMessages}
+                  setMessages={setChatMessages}
+                />
+              </div>
+
+              <div className="min-w-0 overflow-hidden rounded-2xl border border-white/[0.07] bg-[#101827] p-1">
+                <div className="border-b border-white/[0.06] px-5 py-4">
+                  <p className="text-[10px] font-extrabold tracking-[0.2em] text-purple-400">
+                    AI ASSISTANT
+                  </p>
+                  <h2 className="mt-1 text-lg font-bold">
+                    Ask the Match
+                  </h2>
+                </div>
+                <AskMatch />
+              </div>
+            </section>
+          </>
+        )}
+
+        <footer className="mt-14 border-t border-white/[0.07] py-6 text-center text-[11px] tracking-wide text-slate-600">
+          KRIKBUZZ LIVE · EVERY BALL. EVERY MOMENT.
+        </footer>
+      </main>
     </div>
   );
 }

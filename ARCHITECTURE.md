@@ -1,4 +1,3 @@
-
 # Krikbuzz Live — System Architecture
 
 ## 1. Overview
@@ -10,38 +9,36 @@ Krikbuzz Live uses a client-server architecture. The React frontend communicates
 ```mermaid
 flowchart TD
     U[User Browser]
-    FE[React Frontend]
-    API[Express REST API]
-    WS[WebSocket Server]
-    AUTH[JWT Authentication]
-    SIM[Match Simulator]
-    AI[AI Match Assistant]
-    SET[Prediction Settlement]
+    F[React Frontend]
+    A[Express REST API]
+    W[WebSocket Server]
     DB[(MongoDB Atlas)]
-    GROQ[Groq API]
-    BREVO[Brevo Email API]
+    S[Match Simulator]
+    P[Prediction Settlement]
+    AI[AI Match Assistant]
+    G[Groq API]
+    E[Brevo Email API]
 
-    U --> FE
-    FE --> API
-    FE <-->|Live updates| WS
-    API --> AUTH
-    AUTH --> DB
-    API --> SIM
-    SIM --> DB
-    SIM --> WS
-    API --> AI
-    AI --> DB
-    AI --> GROQ
-    API --> SET
-    SET --> DB
-    API --> BREVO
+    U --> F
+    F -->|HTTP Requests| A
+    F <-->|Live Updates| W
+    A <--> DB
+    W <--> DB
+    S --> DB
+    S --> W
+    DB --> P
+    A --> AI
+    AI --> G
+    AI -->|Local Fallback| DB
+    A --> E
 ```
 
 ## 3. Frontend
 
 Built using React 19, Vite and Tailwind CSS.
 
-Main pages:
+### Main Pages
+
 - Dashboard
 - Match Centre
 - Login and Signup
@@ -49,7 +46,8 @@ Main pages:
 - OTP Verification
 - Password Reset
 
-Main components:
+### Main Components
+
 - Scoreboard
 - Ball Feed
 - Chat
@@ -65,35 +63,43 @@ Axios handles HTTP requests and React Router handles navigation.
 Built using Node.js and Express.
 
 ### Controllers
-- User Controller: Registration, login and password recovery.
-- Match Controller: Match retrieval, ball history, AI questions and demo creation.
-- Chat Controller: Retrieving and sending chat messages.
-- Prediction Controller: Predictions and leaderboard.
+
+- **User Controller:** Registration, login and password recovery.
+- **Match Controller:** Match retrieval, ball history, AI questions and demo creation.
+- **Chat Controller:** Retrieving and sending chat messages.
+- **Prediction Controller:** Predictions and leaderboard.
 
 ### Services
-- Match Simulator: Generates cricket deliveries and updates match progress.
-- AI Commentary: Generates commentary through Groq when available.
-- Prediction Settlement: Processes and settles predictions.
+
+- **Match Simulator:** Generates cricket deliveries and updates match progress.
+- **AI Commentary:** Generates commentary through Groq when available.
+- **Prediction Settlement:** Processes and settles predictions.
 
 ### Middleware
+
 - JWT authentication.
 - Admin authorization.
 
 ## 5. Database Design
 
 ### User
+
 Stores user identity, password hash, role and authentication information.
 
 ### Match
+
 Stores teams, status, innings, score, wickets, legal balls, target and result.
 
 ### Ball
+
 Stores delivery sequence, innings, runs, wickets and commentary.
 
 ### Chat
+
 Stores match-linked messages and user information.
 
 ### Prediction
+
 Stores user predictions, match association and settlement information.
 
 ## 6. Match Simulation Data Flow
@@ -104,7 +110,7 @@ Stores user predictions, match association and settlement information.
 4. Simulator generates deliveries and updates MongoDB.
 5. WebSocket broadcasts match updates.
 6. Prediction settlement processes completed overs.
-7. Match completion triggers the next demo-match creation callback.
+7. Match completion triggers the configured next-demo-match creation flow.
 
 ## 7. AI Assistant Data Flow
 
@@ -128,25 +134,30 @@ JWT authentication protects private endpoints. Admin middleware restricts admini
 
 ## 10. Deployment
 
-- Frontend: Vercel
-- Backend: Render
-- Database: MongoDB Atlas
-- AI: Groq
-- Email: Brevo
+- **Frontend:** Vercel
+- **Backend:** Render
+- **Database:** MongoDB Atlas
+- **AI:** Groq
+- **Email:** Brevo
 
 ## 11. Design Trade-offs
 
 ### WebSockets
+
 Chosen for low-latency delivery updates instead of repeatedly polling for every ball.
 
 ### MongoDB
+
 Chosen for flexible match, ball, user, chat and prediction documents.
 
-### AI fallback
+### AI Fallback
+
 Local match-data responses preserve basic assistant functionality when the external Groq API is unavailable. The fallback has less conversational capability than an LLM.
 
-### Rate limiting
+### Rate Limiting
+
 Chat requests are limited to reduce spam and unnecessary database operations.
 
-### Separate frontend and backend deployment
+### Separate Frontend and Backend Deployment
+
 Allows independent deployment and scaling of the client and API.

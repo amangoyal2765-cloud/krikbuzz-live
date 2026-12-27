@@ -8,12 +8,12 @@ const Match = require("../models/Match");
 const Ball = require("../models/Ball");
 
 const groq = new Groq({
-  apiKey: process.env.GROQ_API_KEY,
+  apiKey: process.env.GROQ_API_KEY || "not-configured",
   maxRetries: 0,
   timeout: 15000,
 });
 
-// Cache identical questions for two minutes per match.
+// Cache identical questions for 30 seconds per match.
 const answerCache = new Map();
 const CACHE_DURATION = 30 * 1000;
 const MAX_CACHE_SIZE = 200;
@@ -90,7 +90,58 @@ const getMatchBalls = async (req, res) => {
   }
 };
 
-// Ask questions using Groq and actual match data.
+// Generate a local answer using actual match data.
+const generateLocalAnswer = (match, recentBalls, question) => {
+  const q = question.toLowerCase();
+
+  const overs =
+    `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`;
+
+  if (/score|runs|how many runs/.test(q)) {
+    return `${match.battingTeam} have scored ${match.runs}/${match.wickets} in ${overs} overs.`;
+  }
+
+  if (/wicket/.test(q)) {
+    return `${match.battingTeam} have lost ${match.wickets} wickets and scored ${match.runs} runs in ${overs} overs.`;
+  }
+
+  if (/over|overs|balls/.test(q)) {
+    return `The match is currently at ${overs} overs, with ${match.legalBalls} legal deliveries completed.`;
+  }
+
+  if (/target|chase|required|need to win/.test(q)) {
+    if (match.innings === 2 && match.target > 0) {
+      const required = Math.max(0, match.target - match.runs);
+
+      return `The target is ${match.target} runs. ${match.battingTeam} need ${required} more runs to reach the target.`;
+    }
+
+    return "The second innings target has not been set yet.";
+  }
+
+  if (/status|live|winner|result|won/.test(q)) {
+    if (match.status === "completed") {
+      return `The match is completed. Result: ${match.result || "Result unavailable"}.`;
+    }
+
+    return `${match.teamA} are playing ${match.teamB}. The match is currently ${match.status}.`;
+  }
+
+  if (/recent|last ball|latest|what happened/.test(q)) {
+    if (!recentBalls.length) {
+      return "No delivery information is available yet.";
+    }
+
+    return "Recent deliveries: " +
+      recentBalls.slice(-5).map((ball) =>
+        `Over ${ball.over}: ${ball.wicket ? "Wicket" : `${ball.runs} runs`}`
+      ).join("; ");
+  }
+
+  return `Current match summary: ${match.teamA} vs ${match.teamB}. Score: ${match.runs}/${match.wickets} in ${overs} overs. Batting team: ${match.battingTeam}. Bowling team: ${match.bowlingTeam}. Match status: ${match.status}. Ask me about the score, wickets, overs, target or recent deliveries.`;
+};
+
+// Ask questions using Groq, with a local fallback.
 const askMatch = async (req, res) => {
   try {
     const { id } = req.params;
@@ -114,35 +165,6 @@ const askMatch = async (req, res) => {
       });
     }
 
-    if (!process.env.GROQ_API_KEY) {
-      return res.status(503).json({
-        success: false,
-        message: "Groq API key is not configured",
-      });
-    }
-
-    const normalizedQuestion = question.trim().toLowerCase();
-    const cacheKey = `${id}:${normalizedQuestion}`;
-    const now = Date.now();
-
-    // Reuse a recent answer to avoid another Groq request.
-    const cached = answerCache.get(cacheKey);
-
-    if (cached && now < cached.expiresAt) {
-      console.log("Ask Match: Returning cached answer.");
-
-      return res.status(200).json({
-        success: true,
-        answer: cached.answer,
-        source: "Cached Groq response with MongoDB match context",
-        model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-      });
-    }
-
-    if (cached) {
-      answerCache.delete(cacheKey);
-    }
-
     const match = await Match.findById(id).lean();
 
     if (!match) {
@@ -152,7 +174,25 @@ const askMatch = async (req, res) => {
       });
     }
 
-    // Retrieve only the latest 12 deliveries.
+    const normalizedQuestion = question.trim().toLowerCase();
+    const cacheKey = `${id}:${normalizedQuestion}`;
+    const now = Date.now();
+
+    const cached = answerCache.get(cacheKey);
+
+    if (cached && now < cached.expiresAt) {
+      return res.status(200).json({
+        success: true,
+        answer: cached.answer,
+        source: cached.source,
+        model: cached.model,
+      });
+    }
+
+    if (cached) {
+      answerCache.delete(cacheKey);
+    }
+
     const balls = await Ball.find({ match: id })
       .sort({ seq: -1 })
       .limit(12)
@@ -160,21 +200,8 @@ const askMatch = async (req, res) => {
 
     balls.reverse();
 
-    const matchContext = {
-      matchName: match.matchName,
-      teamA: match.teamA,
-      teamB: match.teamB,
-      status: match.status,
-      innings: match.innings,
-      battingTeam: match.battingTeam,
-      bowlingTeam: match.bowlingTeam,
-      runs: match.runs,
-      wickets: match.wickets,
-      overs: `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`,
-      target: match.target,
-      firstInningsRuns: match.firstInningsRuns,
-      result: match.result,
-    };
+    const overs =
+      `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`;
 
     const recentBalls = balls.map((ball) => ({
       sequence: ball.seq,
@@ -185,59 +212,77 @@ const askMatch = async (req, res) => {
       commentary: (ball.commentary || "").slice(0, 120),
     }));
 
-    const systemPrompt = `
+    let answer = null;
+    let source = "Local match-data fallback";
+    let model = "Local match assistant";
+
+    // Try Groq first when an API key is configured.
+    if (process.env.GROQ_API_KEY) {
+      try {
+        const completion = await groq.chat.completions.create({
+          model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+          messages: [
+            {
+              role: "system",
+              content: `
 You are Krikbuzz Live, an intelligent cricket match assistant.
 
 Answer accurately using only the supplied match data.
+Never invent scores, players, statistics or events.
+If information is unavailable, say so clearly.
+Distinguish facts from predictions.
+Keep answers concise.
+`,
+            },
+            {
+              role: "user",
+              content: JSON.stringify({
+                match: {
+                  matchName: match.matchName,
+                  teamA: match.teamA,
+                  teamB: match.teamB,
+                  status: match.status,
+                  innings: match.innings,
+                  battingTeam: match.battingTeam,
+                  bowlingTeam: match.bowlingTeam,
+                  runs: match.runs,
+                  wickets: match.wickets,
+                  overs,
+                  target: match.target,
+                  result: match.result,
+                },
+                recentDeliveries: recentBalls,
+                question: question.trim(),
+              }),
+            },
+          ],
+          temperature: 0.2,
+          max_completion_tokens: 300,
+        });
 
-Rules:
-- Never invent scores, players, statistics, events or results.
-- If information is unavailable, say so clearly.
-- Distinguish confirmed facts from predictions.
-- Use the stored result only when the match is completed.
-- Do not claim a completed match is live.
-- Use recent deliveries for questions about recent events.
-- Keep answers concise.
-- Predictions must be identified as estimates.
+        answer = completion.choices?.[0]?.message?.content?.trim();
 
-Answer about this specific match.
-`;
-
-    const userPrompt = `
-MATCH DATA:
-${JSON.stringify(matchContext)}
-
-RECENT DELIVERIES:
-${JSON.stringify(recentBalls)}
-
-USER QUESTION:
-${question.trim()}
-`;
-
-    const completion = await groq.chat.completions.create({
-      model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-      messages: [
-        {
-          role: "system",
-          content: systemPrompt,
-        },
-        {
-          role: "user",
-          content: userPrompt,
-        },
-      ],
-      temperature: 0.2,
-      max_completion_tokens: 300,
-    });
-
-    const answer =
-      completion.choices?.[0]?.message?.content?.trim();
-
-    if (!answer) {
-      throw new Error("Groq returned an empty response");
+        if (answer) {
+          source = "Groq LLM with MongoDB match context";
+          model = process.env.GROQ_MODEL || "openai/gpt-oss-20b";
+        }
+      } catch (error) {
+        console.warn(
+          "Groq unavailable. Using local match assistant:",
+          error.status || error.message
+        );
+      }
     }
 
-    // Remove oldest cache entry if the cache is full.
+    // Fallback when Groq quota is exhausted or unavailable.
+    if (!answer) {
+      answer = generateLocalAnswer(
+        match,
+        recentBalls,
+        normalizedQuestion
+      );
+    }
+
     if (answerCache.size >= MAX_CACHE_SIZE) {
       const oldestKey = answerCache.keys().next().value;
       answerCache.delete(oldestKey);
@@ -245,35 +290,23 @@ ${question.trim()}
 
     answerCache.set(cacheKey, {
       answer,
+      source,
+      model,
       expiresAt: now + CACHE_DURATION,
     });
-
-    console.log("Ask Match: New Groq response generated.");
 
     return res.status(200).json({
       success: true,
       answer,
-      source: "Groq LLM with MongoDB match context",
-      model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+      source,
+      model,
     });
-
   } catch (error) {
-    console.error(
-      "Ask Match LLM error:",
-      error.status || "",
-      error.message
-    );
-
-    if (error.status === 429 || error.code === "rate_limit_exceeded") {
-      return res.status(429).json({
-        success: false,
-        message: "AI request limit reached. Please try again later.",
-      });
-    }
+    console.error("Ask Match error:", error.message);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to generate an answer right now. Please try again.",
+      message: "Unable to answer this question right now.",
     });
   }
 };

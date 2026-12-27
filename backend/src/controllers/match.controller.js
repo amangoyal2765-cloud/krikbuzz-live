@@ -97,28 +97,88 @@ const generateLocalAnswer = (match, recentBalls, question) => {
   const overs =
     `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`;
 
-  if (/score|runs|how many runs/.test(q)) {
-    return `${match.battingTeam} have scored ${match.runs}/${match.wickets} in ${overs} overs.`;
+  const currentScore =
+    `${match.battingTeam} have scored ${match.runs}/${match.wickets} in ${overs} overs.`;
+
+  // 1. Winning prediction questions
+  if (
+    /who.*(win|winning)|which team.*(win|winning)|likely to win|can .* win|winning chance|winning chances|predict.*winner|more likely|who has.*advantage/.test(q)
+  ) {
+    if (match.status === "completed") {
+      return `The match is completed. Result: ${match.result || "Result unavailable"}.`;
+    }
+
+    if (match.innings === 1 || !match.target) {
+      return `${match.teamA} are playing ${match.teamB}. ${currentScore} The first innings is still in progress, so the final target is not available. It is too early to reliably identify the likely winner. The final assessment will depend on the first-innings total and the second-innings chase.`;
+    }
+
+    const required = Math.max(0, match.target - match.runs);
+    const wicketsRemaining = Math.max(0, 10 - match.wickets);
+
+    if (required === 0) {
+      return `${match.battingTeam} have reached the target of ${match.target} runs.`;
+    }
+
+    const totalOvers = match.totalOvers || 20;
+    const remainingBalls = Math.max(
+      0,
+      totalOvers * 6 - match.legalBalls
+    );
+
+    const requiredRunRate =
+      remainingBalls > 0
+        ? (required / (remainingBalls / 6)).toFixed(2)
+        : null;
+
+    return `${match.battingTeam} are chasing ${match.target} runs. ${currentScore} They need ${required} more runs with ${wicketsRemaining} wickets remaining. ${match.bowlingTeam} are defending the target. ${
+      requiredRunRate !== null
+        ? `The required run rate is approximately ${requiredRunRate} runs per over, with ${remainingBalls} legal balls remaining.`
+        : "No legal balls remain according to the available match data."
+    } A reliable winner prediction also depends on match conditions and the remaining deliveries.`;
   }
 
+  // 2. Current match situation
+  if (
+    /situation|match summary|how is the match|describe the match/.test(q)
+  ) {
+    return `${match.teamA} are playing ${match.teamB}. ${currentScore} Batting team: ${match.battingTeam}. Bowling team: ${match.bowlingTeam}. Match status: ${match.status}.`;
+  }
+
+  // 3. Target and runs-needed questions
+  // IMPORTANT: This must come before the general score condition.
+  if (
+    /target|chase|required|need to win|runs needed|how many runs|how much more|need.*runs|runs.*need/.test(q)
+  ) {
+    if (match.innings === 2 && match.target > 0) {
+      const required = Math.max(0, match.target - match.runs);
+      const wicketsRemaining = Math.max(0, 10 - match.wickets);
+
+      if (required === 0) {
+        return `${match.battingTeam} have reached the target of ${match.target} runs.`;
+      }
+
+      return `${match.battingTeam} are chasing a target of ${match.target} runs. They have scored ${match.runs}/${match.wickets} in ${overs} overs and need ${required} more runs, with ${wicketsRemaining} wickets remaining.`;
+    }
+
+    return `${match.battingTeam} are currently batting at ${match.runs}/${match.wickets} in ${overs} overs. The first innings is still in progress, so the second-innings target has not been established yet.`;
+  }
+
+  // 4. General score questions
+  if (/score|runs|how many runs/.test(q)) {
+    return currentScore;
+  }
+
+  // 5. Wicket questions
   if (/wicket/.test(q)) {
     return `${match.battingTeam} have lost ${match.wickets} wickets and scored ${match.runs} runs in ${overs} overs.`;
   }
 
+  // 6. Overs and delivery questions
   if (/over|overs|balls/.test(q)) {
     return `The match is currently at ${overs} overs, with ${match.legalBalls} legal deliveries completed.`;
   }
 
-  if (/target|chase|required|need to win/.test(q)) {
-    if (match.innings === 2 && match.target > 0) {
-      const required = Math.max(0, match.target - match.runs);
-
-      return `The target is ${match.target} runs. ${match.battingTeam} need ${required} more runs to reach the target.`;
-    }
-
-    return "The second innings target has not been set yet.";
-  }
-
+  // 7. Match status questions
   if (/status|live|winner|result|won/.test(q)) {
     if (match.status === "completed") {
       return `The match is completed. Result: ${match.result || "Result unavailable"}.`;
@@ -127,6 +187,7 @@ const generateLocalAnswer = (match, recentBalls, question) => {
     return `${match.teamA} are playing ${match.teamB}. The match is currently ${match.status}.`;
   }
 
+  // 8. Recent delivery questions
   if (/recent|last ball|latest|what happened/.test(q)) {
     if (!recentBalls.length) {
       return "No delivery information is available yet.";
@@ -138,7 +199,8 @@ const generateLocalAnswer = (match, recentBalls, question) => {
       ).join("; ");
   }
 
-  return `Current match summary: ${match.teamA} vs ${match.teamB}. Score: ${match.runs}/${match.wickets} in ${overs} overs. Batting team: ${match.battingTeam}. Bowling team: ${match.bowlingTeam}. Match status: ${match.status}. Ask me about the score, wickets, overs, target or recent deliveries.`;
+  // 9. Default response
+  return `Current match summary: ${match.teamA} vs ${match.teamB}. ${currentScore} Batting team: ${match.battingTeam}. Bowling team: ${match.bowlingTeam}. Match status: ${match.status}. Ask me about the score, wickets, overs, target, winning chances or recent deliveries.`;
 };
 
 // Ask questions using Groq, with a local fallback.
@@ -227,11 +289,27 @@ const askMatch = async (req, res) => {
               content: `
 You are Krikbuzz Live, an intelligent cricket match assistant.
 
-Answer accurately using only the supplied match data.
+Answer the exact question asked by the user.
+Use only the supplied match data.
 Never invent scores, players, statistics or events.
-If information is unavailable, say so clearly.
-Distinguish facts from predictions.
-Keep answers concise.
+
+For questions about which team is likely to win:
+1. Identify both teams.
+2. Examine the current score, wickets and innings.
+3. Consider the target when available.
+4. Explain which team appears to have an advantage, if the data supports it.
+5. If information is insufficient, clearly explain why.
+6. Never invent winning percentages or guarantee a result.
+
+For questions about runs needed:
+- State the target if available.
+- State the current score.
+- Calculate and explain the remaining runs.
+- State wickets remaining.
+
+For other questions, answer the specific question rather than simply repeating the match score.
+
+Keep answers concise and explain your reasoning.
 `,
             },
             {
@@ -250,6 +328,7 @@ Keep answers concise.
                   overs,
                   target: match.target,
                   result: match.result,
+                  totalOvers: match.totalOvers,
                 },
                 recentDeliveries: recentBalls,
                 question: question.trim(),
@@ -274,7 +353,7 @@ Keep answers concise.
       }
     }
 
-    // Fallback when Groq quota is exhausted or unavailable.
+    // Local fallback when Groq quota is exhausted or unavailable.
     if (!answer) {
       answer = generateLocalAnswer(
         match,

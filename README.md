@@ -1,4 +1,3 @@
-
 # Krikbuzz Live
 
 ### Real-Time Cricket Match Centre with AI
@@ -84,7 +83,7 @@ cd backend
 npm install
 ```
 
-Create `backend/.env` using the environment variable names in `.env.example`.
+Create `backend/.env` using the variable names in the root `.env.example` file.
 
 Start:
 
@@ -111,6 +110,7 @@ See `.env.example` for the required variable names. Never commit actual credenti
 ## API Endpoints
 
 ### Users
+
 - POST `/api/users/register`
 - POST `/api/users/login`
 - GET `/api/users/me`
@@ -120,48 +120,6 @@ See `.env.example` for the required variable names. Never commit actual credenti
 - POST `/api/users/reset-password`
 
 ### Matches
+
 - GET `/api/matches`
 - GET `/api/matches/:id/balls`
-- POST `/api/matches/:id/ask`
-- POST `/api/matches/demo` (admin only)
-
-### Chat
-- GET `/api/chat/:matchId`
-- POST `/api/chat/:matchId`
-
-### Predictions
-- GET `/api/predictions/leaderboard`
-- GET `/api/predictions/my`
-- POST `/api/predictions/:matchId`
-
-## AI Usage
-
-Groq is used for AI match assistance and ball commentary.
-
-The Ask the Match endpoint uses current match information from MongoDB. If Groq is unavailable or its quota is exhausted, a local match-data fallback provides answers to common questions about scores, wickets, overs, targets and recent deliveries.
-
-AI commentary is also subject to external API availability and quota limits.
-
-## Feature Status
-
-| Feature | Status |
-|---|---|
-| Live scoreboard | Implemented |
-| Ball-by-ball updates | Implemented |
-| Automatic demo startup | Implemented |
-| Fan chat | Implemented |
-| Ask the Match | Implemented with fallback |
-| Predictions | Implemented |
-| Leaderboard | Implemented |
-| Email OTP | Implemented |
-| AI commentary | Implemented; quota dependent |
-
-## Test Accounts
-
-Use an account registered through the application.
-
-No shared test password or credentials are published in this repository.
-
-## Architecture
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for system architecture, data models, data flow and design trade-offs.
